@@ -55,10 +55,13 @@ last column says otherwise.
 | `15` | Bluetooth | `00` off, `01` on | |
 | `17` | battery | read only | headset %, spare pack %, one flag byte |
 | `18` | save profile | no data (`15 18 02 00`) | stores the active profile on the headset, custom EQ curve included; see below |
+| `19` | cancel EQ edits | no data (`15 19 02 00`) | CORE's Cancel in its EQ editor: the headset drops the curve playing unsaved and goes back to the stored one |
 | `20` | active profile | 1–5 | the headset pushes a status at once |
 | `25` | status | read, and pushed | below |
-| `26` `27` `28` | unknown | read only | CORE polls every 2.5 s; replies never changed during any setting change |
-| `30` | unknown | `00` | CORE writes it once at startup; all-zero reply |
+| `26` | headset firmware | read only | major, minor, patch: `03 01 03` is 3.1.3, as CORE shows it. Empty while the headset is off |
+| `27` | receiver firmware | read only | major, minor, patch (`03 00 02` after a CORE update; `03 00 00` before) |
+| `28` | unknown | read only | `01` while the headset is on, `00` while it's off |
+| `30` | Volume Boost | `00` off, `01` on | CORE writes `00` at startup and `01` when you turn the boost on, then sets the volume to 50% (`01` → `19`). Not reported back |
 
 CORE offers no base-light, sleep-timer choice, or other noise-suppression
 setting for this headset. Its "Volume Boost" was not captured (it warns that
@@ -119,6 +122,22 @@ Tested on Linux:
   does the same before its first write.
 - A **read returns the stored curve**, not the one playing. A written curve
   plays at once but only shows up in a read after a `18` save.
+- **An EQ read (`15 05 01`) drops a curve playing unsaved**: the headset
+  goes back to the stored curve, as if `19` had been sent. Tested on
+  firmware 3.1.3: curve, wait, save stored the curve; curve, wait, EQ read,
+  save stored the old one.
+- **An EQ read within about 300 ms of a save cancels the save.** On 3.1.3, a
+  read 300 ms after `18` left the stored curve unchanged for good; reads at
+  500 ms and 800 ms didn't. Status (`25`) and battery (`17`) reads right
+  after a save are harmless. halo holds EQ reads off for a second after a
+  save and while edits are unsaved.
+
+## Firmware differences
+
+On headset firmware 3.0.4 (`26` → `03 00 04`) the headset never answered `18`
+and curves were never stored, whatever the timing. After CORE updated it to
+3.1.3 (receiver 3.0.2), `18` is answered with `15 18 01 00` and works as
+described here.
 
 ## Saving a profile (`18`)
 
