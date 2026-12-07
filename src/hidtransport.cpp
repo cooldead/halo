@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <QDebug>
 #include "hidtransport.h"
 
 #include <QDir>
@@ -17,6 +19,11 @@ HidTransport::HidTransport(const QString &sysfsRoot, const QString &deviceRoot, 
     connect(&m_scan, &QTimer::timeout, this, &HidTransport::scan);
     m_scan.start();
     scan();
+}
+
+static bool debugEnabled() {
+    static const bool on = qEnvironmentVariableIntValue("HALO_DEBUG") > 0;
+    return on;
 }
 
 HidTransport::~HidTransport() { close(); }
@@ -73,6 +80,8 @@ void HidTransport::readReady() {
     for (;;) {
         const ssize_t n = ::read(m_fd, buffer, sizeof buffer);
         if (n > 0) {
+            if (debugEnabled())
+                fprintf(stderr, "hid < %s\n", QByteArray(buffer, int(n)).left(64).toHex(' ').constData());
             emit received(QByteArray(buffer, int(n)));
             continue;
         }
@@ -89,6 +98,8 @@ void HidTransport::readReady() {
 bool HidTransport::write(const QByteArray &report) {
     if (m_fd < 0)
         return false;
+    if (debugEnabled())
+        fprintf(stderr, "hid > %s\n", report.left(64).toHex(' ').constData());
     if (::write(m_fd, report.constData(), size_t(report.size())) == report.size())
         return true;
     close();
