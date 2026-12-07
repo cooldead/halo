@@ -336,6 +336,102 @@ private slots:
         QCOMPARE(transport.writes.last().left(4), QByteArray::fromHex("15180200"));
     }
 
+    // The headset only keeps a curve when the save follows the curve at once,
+    // as CORE sends it (5 ms apart). A save on its own makes the headset drop
+    // the curve it's playing and reload the stored one, so saving on Custom 1
+    // sends the curve again with the save right behind it.
+    void savingSendsTheCurveRightBeforeTheSave()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.push(statusReport(0x22, false));
+        transport.push(reply(Command::Equalizer, flatEqualizer().payload.toHex()));
+        headset.setEqBand(1, 250, 3.0, 1.0, 0);
+        transport.push(QByteArray::fromHex("15050100") + QByteArray(60, '\0')); // curve taken
+        transport.writes.clear();
+
+        headset.saveProfile();
+        QCOMPARE(transport.writes.size(), 2);
+        QCOMPARE(transport.writes[0].left(4), QByteArray::fromHex("15050232"));
+        QCOMPARE(quint8(transport.writes[0][4 + 11]), quint8(0x1E)); // band 2 at +3 dB
+        QCOMPARE(transport.writes[1].left(4), QByteArray::fromHex("15180200"));
+        QVERIFY(!headset.eqDirty());
+    }
+
+    // Another preset plays: the headset refuses a curve then, so only the
+    // save goes out.
+    void savingAnotherPresetSendsOnlyTheSave()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.push(statusReport(0x22, false)); // profile 1 plays Glorious Mode
+        transport.push(reply(Command::Equalizer, flatEqualizer().payload.toHex()));
+        transport.writes.clear();
+
+        headset.saveProfile();
+        QCOMPARE(transport.writes.size(), 1);
+        QCOMPARE(transport.writes[0].left(4), QByteArray::fromHex("15180200"));
+    }
+
+    static bool readsEqualizer(const QList<QByteArray> &writes)
+    {
+        for (const auto &w : writes)
+            if (w.left(3) == QByteArray::fromHex("150501"))
+                return true;
+        return false;
+    }
+
+    // An EQ read makes the headset drop a curve it's playing unsaved and
+    // reload the stored one, so halo doesn't read while edits are unsaved.
+    void eqIsNotReadWhileEditing()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.push(statusReport(0x22, false));
+        transport.push(reply(Command::Equalizer, flatEqualizer().payload.toHex()));
+        headset.setEqBand(1, 250, 3.0, 1.0, 0);
+        transport.writes.clear();
+        headset.refresh();
+        headset.readEqualizer();
+        QVERIFY(!transport.writes.isEmpty()); // status and battery still go out
+        QVERIFY(!readsEqualizer(transport.writes));
+    }
+
+    // An EQ read within about 300 ms of a save cancels the save, so halo
+    // leaves the EQ alone for a moment after saving.
+    void eqIsNotReadRightAfterASave()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.push(statusReport(0x22, false));
+        transport.push(reply(Command::Equalizer, flatEqualizer().payload.toHex()));
+        headset.setEqBand(1, 250, 3.0, 1.0, 0);
+        headset.saveProfile();
+        QVERIFY(!headset.eqDirty());
+        transport.writes.clear();
+        headset.refresh();
+        headset.readEqualizer();
+        QVERIFY(!readsEqualizer(transport.writes));
+    }
+
+    // halo save runs in its own process: an EQ read there would throw away
+    // the curve an earlier command left playing, so it can do without one.
+    void headsetCanSkipEqReads()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"), nullptr, false);
+        transport.push(statusReport(0x22, false));
+        headset.refresh();
+        headset.readEqualizer();
+        QVERIFY(!transport.writes.isEmpty());
+        QVERIFY(!readsEqualizer(transport.writes));
+    }
+
     void acknowledgementsAreRecognised()
     {
         QTemporaryDir dir;

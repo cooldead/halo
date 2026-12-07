@@ -6,9 +6,9 @@
 
 using namespace Protocol;
 
-Headset::Headset(Transport *transport, const QString &settingsPath, QObject *parent)
+Headset::Headset(Transport *transport, const QString &settingsPath, QObject *parent, bool readsEqualizer)
     : QObject(parent), m_transport(transport), m_settingsPath(settingsPath),
-      m_settings(Settings::load(settingsPath)) {
+      m_settings(Settings::load(settingsPath)), m_readsEqualizer(readsEqualizer) {
     connect(m_transport, &Transport::received, this, &Headset::onReceived);
     connect(m_transport, &Transport::stateChanged, this, [this] {
         if (m_transport->state() == Transport::Open)
@@ -123,13 +123,23 @@ void Headset::refresh() {
         return;
     m_transport->write(readRequest(Command::Status));
     m_transport->write(readRequest(Command::Battery));
-    m_transport->write(readRequest(Command::Equalizer));
+    if (canReadEqualizer())
+        m_transport->write(readRequest(Command::Equalizer));
     if (!m_answerTimeout.isActive())
         m_answerTimeout.start();
 }
 
+// Measured on firmware 3.1.3: an EQ read 300 ms after a save cancelled it,
+// one at 500 ms didn't. A second keeps well clear.
+static constexpr qint64 EqReadHoldoffAfterSaveMs = 1000;
+
+bool Headset::canReadEqualizer() const {
+    return m_readsEqualizer && !m_eqDirty
+           && QDateTime::currentMSecsSinceEpoch() - m_lastSaveAt >= EqReadHoldoffAfterSaveMs;
+}
+
 void Headset::readEqualizer() {
-    if (m_transport->state() == Transport::Open)
+    if (m_transport->state() == Transport::Open && canReadEqualizer())
         m_transport->write(readRequest(Command::Equalizer));
 }
 
@@ -394,12 +404,15 @@ void Headset::applyEq(const QByteArray &curve) {
 void Headset::saveProfile() {
     if (!m_online)
         return;
-    // The last curve goes out before the save, as CORE does it.
-    if (!m_queuedEq.isEmpty()) {
-        m_transport->write(writeRequest(Command::Equalizer, m_queuedEq));
-        m_queuedEq.clear();
-    }
+    // The headset keeps a curve only when the save follows it at once, as
+    // CORE sends them (5 ms apart): a save on its own makes it drop the curve
+    // it's playing and reload the stored one. So on Custom 1 the curve goes
+    // out again right before the save. Other presets refuse a curve.
+    m_queuedEq.clear();
+    if (eqPreset() == 6 && m_equalizer.valid)
+        m_transport->write(writeRequest(Command::Equalizer, encodeEqualizer(m_equalizer)));
     m_transport->write(writeRequest(Command::SaveProfile, QByteArray()));
+    m_lastSaveAt = QDateTime::currentMSecsSinceEpoch();
     m_eqDirty = false;
     emit equalizerChanged();
 }

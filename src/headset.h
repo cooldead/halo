@@ -43,8 +43,11 @@ class Headset : public QObject {
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
 public:
+    // readsEqualizer false: never read the EQ curve. An EQ read makes the
+    // headset drop a curve it's playing unsaved, so a process that only
+    // saves (halo save) leaves it out.
     explicit Headset(Transport *transport, const QString &settingsPath = Settings::defaultPath(),
-                     QObject *parent = nullptr);
+                     QObject *parent = nullptr, bool readsEqualizer = true);
 
     // missing: no receiver. permission: receiver found, but not ours to open.
     // off: receiver answers, headset doesn't. online: all good.
@@ -155,6 +158,9 @@ private:
     void applyEq(const QByteArray &curve);
     void setOnline(bool online);
     void saveSettings();
+    // Whether an EQ read is safe now. A read drops a curve playing unsaved,
+    // and one soon after a save cancels the save.
+    bool canReadEqualizer() const;
 
     Transport *m_transport;
     QString m_settingsPath;
@@ -169,6 +175,8 @@ private:
     QByteArray m_queuedEq;       // a curve waiting out the throttle
     bool m_eqDirty = false;      // edited since the last save
     qint64 m_lastEqEditAt = 0;
+    qint64 m_lastSaveAt = 0;     // EQ reads wait a moment after a save
+    bool m_readsEqualizer = true;
     int m_pollTick = 0;
     QDateTime m_lastRestored;
     qint64 m_lastRestoreAt = 0;

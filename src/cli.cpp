@@ -367,7 +367,9 @@ int eq(const QStringList &args) {
         Protocol::Equalizer stored;
         QObject::connect(&headset, &Headset::equalizerReported, [&](const Protocol::Equalizer &eq) { stored = eq; });
         headset.saveProfile();
-        waitFor(headset, [] { return false; }, 300);
+        // An EQ read soon after a save cancels it; the headset holds off
+        // reads for a second, so the read-back waits that out.
+        waitFor(headset, [] { return false; }, 1100);
         headset.readEqualizer();
         if (!waitFor(headset, [&] { return stored.payload.left(25) == wanted; }, 1500))
             return fail("The curve plays, but the headset didn't confirm saving it.");
@@ -384,7 +386,9 @@ int eq(const QStringList &args) {
 
 int save() {
     HidTransport transport;
-    Headset headset(&transport);
+    // No EQ read: it would make the headset drop a curve an earlier command
+    // left playing, and the save is what keeps it.
+    Headset headset(&transport, Settings::defaultPath(), nullptr, false);
     if (!connect(headset, transport, false))
         return 1;
     headset.saveProfile();
