@@ -36,6 +36,10 @@ class Headset : public QObject {
     Q_PROPERTY(QVariantList eqTypes READ eqTypes NOTIFY equalizerChanged)
     Q_PROPERTY(QVariantList eqResponse READ eqResponse NOTIFY equalizerChanged)
     Q_PROPERTY(bool eqDirty READ eqDirty NOTIFY equalizerChanged)
+    // What halo last set; the headset doesn't report it.
+    Q_PROPERTY(bool volumeBoost READ volumeBoost NOTIFY statusChanged)
+    Q_PROPERTY(QString headsetFirmware READ headsetFirmware NOTIFY firmwareChanged)
+    Q_PROPERTY(QString receiverFirmware READ receiverFirmware NOTIFY firmwareChanged)
     Q_PROPERTY(bool keepSettings READ keepSettings WRITE setKeepSettings NOTIFY settingsChanged)
     Q_PROPERTY(bool restoreVolume READ restoreVolume WRITE setRestoreVolume NOTIFY settingsChanged)
     Q_PROPERTY(QDateTime lastRestored READ lastRestored NOTIFY restored)
@@ -76,6 +80,10 @@ public:
     QVariantList eqResponse() const;
     static constexpr int EqResponsePoints = 96;
     bool eqDirty() const { return m_eqDirty; }
+    // "3.1.3", or empty until the headset (or receiver) has said.
+    bool volumeBoost() const { return m_volumeBoost; }
+    QString headsetFirmware() const { return m_headsetFirmware; }
+    QString receiverFirmware() const { return m_receiverFirmware; }
     const Protocol::Status &status() const { return m_status; }
     const Protocol::Battery &battery() const { return m_battery; }
     const Protocol::Equalizer &equalizer() const { return m_equalizer; }
@@ -107,6 +115,9 @@ public:
     // Not reported back by the headset, so they're sent and not shown.
     Q_INVOKABLE void setAutoOff(bool on);
     Q_INVOKABLE void setMicMute(bool muted);
+    // Not reported back either. Turning it on drops the volume to 50% first,
+    // as CORE does, so the boost isn't a shock.
+    Q_INVOKABLE void setVolumeBoost(bool on);
     // Edits the custom EQ curve live. The EQ switches to Custom 1 so the
     // change can be heard, as CORE's editor does; saveProfile() keeps it.
     Q_INVOKABLE void setEqBand(int band, int frequency, double gain, double q, int type);
@@ -114,6 +125,9 @@ public:
     // Stores the active profile, custom EQ curve included, on the headset
     // (CORE's "Save To Profile").
     Q_INVOKABLE void saveProfile();
+    // Drops unsaved curve edits: the headset goes back to its stored curve
+    // (CORE's Cancel in its EQ editor).
+    Q_INVOKABLE void revertEq();
     // force sends even when the curve matches halo's copy, for callers that
     // only know the stored curve, not the one playing.
     void setEqualizer(const Protocol::Equalizer &eq, bool force = false);
@@ -128,6 +142,7 @@ signals:
     // A status report arrived from the headset itself.
     void statusReported();
     void equalizerChanged();
+    void firmwareChanged();
     // An EQ reply arrived from the headset (even one ignored mid-edit).
     void equalizerReported(const Protocol::Equalizer &eq);
     // The headset acknowledged a write: accepted, or refused (it refuses a
@@ -177,6 +192,8 @@ private:
     qint64 m_lastEqEditAt = 0;
     qint64 m_lastSaveAt = 0;     // EQ reads wait a moment after a save
     bool m_readsEqualizer = true;
+    QString m_headsetFirmware, m_receiverFirmware;
+    bool m_volumeBoost = false;
     int m_pollTick = 0;
     QDateTime m_lastRestored;
     qint64 m_lastRestoreAt = 0;

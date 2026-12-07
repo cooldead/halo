@@ -306,12 +306,32 @@ ApplicationWindow {
                 Panel {
                     visible: win.online
                     Layout.fillWidth: true
-                    SettingRow {
+                    ColumnLayout {
                         width: parent.width
-                        title: qsTr("Bluetooth")
-                        detail: qsTr("Pair the headset with a phone alongside the receiver.")
-                        checked: headset.bluetooth
-                        onToggled: (on) => headset.setBluetooth(on)
+                        spacing: 12
+                        SettingRow {
+                            Layout.fillWidth: true
+                            title: qsTr("Bluetooth")
+                            detail: qsTr("Pair the headset with a phone alongside the receiver.")
+                            checked: headset.bluetooth
+                            onToggled: (on) => headset.setBluetooth(on)
+                        }
+                        SettingRow {
+                            Layout.fillWidth: true
+                            title: qsTr("Volume Boost")
+                            detail: qsTr("Louder output. Turning it on sets the volume to 50% first, as CORE does. The headset doesn't report it, so this shows what halo last set.")
+                            checked: headset.volumeBoost
+                            onToggled: (on) => headset.setVolumeBoost(on)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: headset.headsetFirmware !== "" || headset.receiverFirmware !== ""
+                            color: "#9a9aa2"
+                            font.pixelSize: 12
+                            text: qsTr("Firmware: headset %1, receiver %2")
+                                  .arg(headset.headsetFirmware || qsTr("unknown"))
+                                  .arg(headset.receiverFirmware || qsTr("unknown"))
+                        }
                     }
                 }
 

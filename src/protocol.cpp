@@ -171,3 +171,10 @@ QString parseSerial(const QByteArray &report) {
 }
 
 } // namespace Protocol
+
+QString Protocol::parseVersion(const QByteArray &report) {
+    const QByteArray p = Protocol::payload(report, quint8(Protocol::replyCommand(report)));
+    if (p.size() < 3)
+        return {};
+    return QString("%1.%2.%3").arg(quint8(p[0])).arg(quint8(p[1])).arg(quint8(p[2]));
+}

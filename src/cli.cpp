@@ -37,6 +37,8 @@ const char *Usage = R"(halo: settings for the Glorious GHS Wireless InfinitePlay
   halo set profile <1-5>          switch the active profile
   halo set autooff <on|off>       power off after 30 idle minutes (not reported back)
   halo set mute <on|off>          mute the microphone (not reported back)
+  halo set boost <on|off>         Volume Boost; turning it on sets the volume to 50%
+                                  first, as CORE does (not reported back)
   halo save                       store the active profile on the headset, so it
                                   keeps these settings by itself after power-on
   halo eq [--json]                show the custom EQ curve
@@ -44,6 +46,8 @@ const char *Usage = R"(halo: settings for the Glorious GHS Wireless InfinitePlay
           [type=peak|lowshelf|highshelf|lowpass|highpass|notch]
                                   change one band; the EQ switches to Custom 1
   halo eq flat                    reset the curve to flat
+  halo eq revert                  drop unsaved curve edits; the headset goes back
+                                  to its saved curve
                                   (eq band and eq flat take --save)
   halo watch                      put settings back after each power-on
   halo skill install              install the agent skill
@@ -65,6 +69,7 @@ bool waitFor(Headset &headset, const std::function<bool()> &done, int timeoutMs)
     QObject::connect(&headset, &Headset::statusChanged, &loop, check);
     QObject::connect(&headset, &Headset::equalizerChanged, &loop, check);
     QObject::connect(&headset, &Headset::statusReported, &loop, check);
+    QObject::connect(&headset, &Headset::firmwareChanged, &loop, check);
     timeout.start(timeoutMs);
     loop.exec();
     return done();
@@ -106,6 +111,8 @@ QJsonObject statusJson(const Headset &headset) {
         {"volume", headset.volume()},
         {"volumeRaw", headset.volumeRaw()},
         {"bluetooth", headset.bluetooth()},
+        {"headsetFirmware", headset.headsetFirmware()},
+        {"receiverFirmware", headset.receiverFirmware()},
         {"activeProfile", headset.activeProfile()},
         {"voicePrompts", headset.voicePrompts()},
         {"balance", headset.balance()},
@@ -144,7 +151,9 @@ void printStatus(const Headset &headset) {
         << "Noise cancelling  " << onOff(headset.noiseCancelling()) << "\n"
         << "Sidetone          " << (headset.sidetone() ? levelName(headset.sidetoneLevel()) : QString("off")) << "\n"
         << "Bluetooth         " << onOff(headset.bluetooth()) << "\n"
-        << "Keep settings     " << onOff(headset.keepSettings()) << "\n";
+        << "Keep settings     " << onOff(headset.keepSettings()) << "\n"
+        << "Firmware          headset " << (headset.headsetFirmware().isEmpty() ? "unknown" : headset.headsetFirmware())
+        << ", receiver " << (headset.receiverFirmware().isEmpty() ? "unknown" : headset.receiverFirmware()) << "\n";
 }
 
 int status(const QStringList &args) {
@@ -154,7 +163,10 @@ int status(const QStringList &args) {
     if (!connect(headset, transport, json))
         return 1;
     // The battery and EQ replies follow the status within a few milliseconds.
-    waitFor(headset, [&] { return headset.equalizer().valid && headset.headsetBattery() >= 0; }, 1000);
+    waitFor(headset, [&] {
+        return headset.equalizer().valid && headset.headsetBattery() >= 0 && !headset.headsetFirmware().isEmpty()
+               && !headset.receiverFirmware().isEmpty();
+    }, 1000);
     if (json)
         out << QJsonDocument(statusJson(headset)).toJson();
     else
@@ -208,7 +220,8 @@ bool parseTarget(const QString &what, const QString &value, Target &target, QStr
             return error = "Profile takes 1 to 5.", false;
         target = {[=](Headset &h) { h.setActiveProfile(number); },
                   [=](const Headset &h) { return h.activeProfile() == number; }};
-    } else if (what == "prompts" || what == "enc" || what == "bluetooth" || what == "autooff" || what == "mute") {
+    } else if (what == "prompts" || what == "enc" || what == "bluetooth" || what == "autooff" || what == "mute" ||
+               what == "boost") {
         if (!on && !off)
             return error = QString("%1 takes on or off.").arg(what), false;
         if (what == "prompts")
@@ -220,11 +233,13 @@ bool parseTarget(const QString &what, const QString &value, Target &target, QStr
             target = {[=](Headset &h) { h.setBluetooth(on); }, [=](const Headset &h) { return h.bluetooth() == on; }};
         else if (what == "autooff")
             target = {[=](Headset &h) { h.setAutoOff(on); }, {}};
+        else if (what == "boost")
+            target = {[=](Headset &h) { h.setVolumeBoost(on); }, {}};
         else
             target = {[=](Headset &h) { h.setMicMute(on); }, {}};
     } else {
         return error = "halo can set volume, prompts, balance, eq, mic, enc, sidetone, bluetooth, profile, autooff, "
-                       "or mute.", false;
+                       "mute, or boost.", false;
     }
     return true;
 }
@@ -308,6 +323,22 @@ int eq(const QStringList &args) {
         return 1;
     };
 
+    if (action == "revert") {
+        // No EQ read first: a read would drop the edits by itself, and this
+        // should do it the way CORE's Cancel does.
+        HidTransport transport;
+        Headset headset(&transport, Settings::defaultPath(), nullptr, false);
+        if (!connect(headset, transport, json))
+            return 1;
+        headset.revertEq();
+        waitFor(headset, [] { return false; }, 300);
+        if (json)
+            out << QJsonDocument(QJsonObject{{"ok", true}}).toJson();
+        else
+            out << "Back to the saved curve.\n";
+        return 0;
+    }
+
     HidTransport transport;
     Headset headset(&transport);
     if (!connect(headset, transport, json))
@@ -340,7 +371,7 @@ int eq(const QStringList &args) {
     } else if (action == "flat") {
         target = Protocol::flatEqualizer();
     } else if (!action.isEmpty()) {
-        return fail("eq takes band or flat, or nothing to show the curve.");
+        return fail("eq takes band, flat, or revert, or nothing to show the curve.");
     }
 
     if (action.isEmpty()) {

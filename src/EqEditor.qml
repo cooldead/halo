@@ -253,6 +253,14 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
         Button {
+            text: qsTr("Discard")
+            enabled: headset.eqDirty
+            flat: true
+            focusPolicy: Qt.NoFocus
+            Material.roundedScale: theme.radius
+            onClicked: headset.revertEq()
+        }
+        Button {
             text: qsTr("Save to headset")
             enabled: headset.eqDirty
             highlighted: true

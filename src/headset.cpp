@@ -123,6 +123,12 @@ void Headset::refresh() {
         return;
     m_transport->write(readRequest(Command::Status));
     m_transport->write(readRequest(Command::Battery));
+    // Versions only change with a firmware update, so they're asked for
+    // until known (the headset's stays empty while it's off).
+    if (m_headsetFirmware.isEmpty())
+        m_transport->write(readRequest(Command::HeadsetFirmware));
+    if (m_receiverFirmware.isEmpty())
+        m_transport->write(readRequest(Command::ReceiverFirmware));
     if (canReadEqualizer())
         m_transport->write(readRequest(Command::Equalizer));
     if (!m_answerTimeout.isActive())
@@ -171,6 +177,16 @@ void Headset::onReceived(const QByteArray &report) {
         m_status.headsetBattery = battery.headset;
         m_status.spareBattery = battery.spare;
         emit statusChanged();
+        break;
+    }
+    case Command::HeadsetFirmware:
+    case Command::ReceiverFirmware: {
+        const QString version = parseVersion(report);
+        QString &kept = replyCommand(report) == Command::HeadsetFirmware ? m_headsetFirmware : m_receiverFirmware;
+        if (!version.isEmpty() && version != kept) {
+            kept = version;
+            emit firmwareChanged();
+        }
         break;
     }
     case Command::Equalizer: {
@@ -337,6 +353,29 @@ void Headset::setActiveProfile(int profile) {
 void Headset::setAutoOff(bool on) {
     if (m_online)
         send(Command::AutoOff, on ? 1 : 0);
+}
+
+void Headset::setVolumeBoost(bool on) {
+    if (!m_online)
+        return;
+    send(Command::VolumeBoost, on ? 1 : 0);
+    if (on)
+        setVolume(50);
+    if (m_volumeBoost != on) {
+        m_volumeBoost = on;
+        emit statusChanged();
+    }
+}
+
+void Headset::revertEq() {
+    if (!m_online)
+        return;
+    m_queuedEq.clear();
+    m_transport->write(writeRequest(Command::CancelEq, QByteArray()));
+    m_eqDirty = false;
+    emit equalizerChanged();
+    // The headset plays its stored curve again; read it so halo shows it.
+    readEqualizer();
 }
 
 void Headset::setMicMute(bool muted) {

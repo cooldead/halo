@@ -44,8 +44,12 @@ enum : quint8 {
     Bluetooth = 0x15,       // 0 off, 1 on
     Battery = 0x17,         // read: headset and spare pack charge
     SaveProfile = 0x18,     // write with no data: store the profile in flash
+    CancelEq = 0x19,        // write with no data: drop the curve playing unsaved (CORE's Cancel)
     ActiveProfile = 0x20,   // 1..5
     Status = 0x25,          // read, and pushed on changes
+    HeadsetFirmware = 0x26, // read: major, minor, patch; empty while the headset is off
+    ReceiverFirmware = 0x27,// read: major, minor, patch
+    VolumeBoost = 0x30,     // 0 off, 1 on; not reported back, CORE turns it off at startup
 };
 } // namespace Command
 
@@ -129,5 +133,7 @@ Equalizer flatEqualizer();
 QString eqTypeName(int type);
 
 QString parseSerial(const QByteArray &report);
+// A 26 or 27 reply as "3.1.3"; empty when the reply carries no version.
+QString parseVersion(const QByteArray &report);
 
 } // namespace Protocol

@@ -432,6 +432,71 @@ private slots:
         QVERIFY(!readsEqualizer(transport.writes));
     }
 
+    // Volume Boost (30), from CORE's log: CORE drops the volume to 50% as it
+    // turns the boost on, so the jump in loudness isn't a shock.
+    void volumeBoostTurnsTheVolumeDownFirst()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.push(statusReport(0x22, false));
+        transport.writes.clear();
+        headset.setVolumeBoost(true);
+        const auto changes = transport.changes();
+        QVERIFY(changes.contains(qMakePair(0x30, 1)));
+        QVERIFY(changes.contains(qMakePair(0x01, 25)));
+        QVERIFY(changes.indexOf(qMakePair(0x30, 1)) < changes.indexOf(qMakePair(0x01, 25)));
+
+        transport.writes.clear();
+        headset.setVolumeBoost(false);
+        QCOMPARE(transport.changes(), (QList<QPair<int, int>>{{0x30, 0}}));
+    }
+
+    // CORE's Cancel in its EQ editor (19): the headset drops the curve it's
+    // playing unsaved and goes back to the stored one.
+    void revertingTheEqSendsCancel()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.push(statusReport(0x22, false));
+        transport.push(reply(Command::Equalizer, flatEqualizer().payload.toHex()));
+        headset.setEqBand(1, 250, 3.0, 1.0, 0);
+        QVERIFY(headset.eqDirty());
+        transport.writes.clear();
+        headset.revertEq();
+        QVERIFY(!headset.eqDirty());
+        QCOMPARE(transport.writes.first().left(4), QByteArray::fromHex("15190200"));
+    }
+
+    // 26 answers with the headset's firmware (3.1.3 on CORE's own screen),
+    // 27 with the receiver's; an empty answer means the headset is off.
+    void firmwareVersionsParse()
+    {
+        QCOMPARE(parseVersion(reply(0x26, "030103")), QString("3.1.3"));
+        QCOMPARE(parseVersion(reply(0x27, "030002")), QString("3.0.2"));
+        QCOMPARE(parseVersion(reply(0x26, "")), QString());
+    }
+
+    void firmwareVersionsAreAskedForAndKept()
+    {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        Headset headset(&transport, dir.filePath("settings.json"));
+        transport.writes.clear();
+        headset.refresh();
+        bool askedHeadset = false, askedReceiver = false;
+        for (const auto &w : transport.writes) {
+            askedHeadset |= w.left(3) == QByteArray::fromHex("152601");
+            askedReceiver |= w.left(3) == QByteArray::fromHex("152701");
+        }
+        QVERIFY(askedHeadset && askedReceiver);
+        transport.push(reply(0x26, "030103"));
+        transport.push(reply(0x27, "030002"));
+        QCOMPARE(headset.headsetFirmware(), QString("3.1.3"));
+        QCOMPARE(headset.receiverFirmware(), QString("3.0.2"));
+    }
+
     void acknowledgementsAreRecognised()
     {
         QTemporaryDir dir;
